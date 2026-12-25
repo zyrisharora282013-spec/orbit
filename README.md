@@ -24,7 +24,7 @@ Orbit can pick the mode for you: Music for Spotify, Movie for Netflix, Game for 
 - **Hearing tune:** 14 quiet tones that adjust each ear to what you hear. It is not a medical test.
 - **Laptop speakers:** crosstalk cancellation, bass harmonics and more loudness without clipping.
 - **Compare:** hold it to hear the original at the same loudness.
-- **Follows your devices:** headphones when connected, speakers when not.
+- **Follows your devices:** headphones when connected, speakers when not. Picking another output in Windows moves Orbit there too.
 
 | Music | Custom |
 | --- | --- |

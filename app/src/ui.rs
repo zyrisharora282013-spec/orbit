@@ -11,7 +11,7 @@ static TRAY: &[u8] = include_bytes!("../../assets/tray.rgba"); static MARK: &[u8
 struct Hear { ear: usize, f: usize, lvl: [[f32; 7]; 2] }
 pub struct App {
     s: Settings, sh: Arc<Shared>, tx: mpsc::Sender<Cmd>, hrtf: Arc<Hrtf>, db: Vec<Entry>, tab: Tab, key: [i32; 8], render_rx: Option<mpsc::Receiver<Box<Render>>>, dirty: Option<Instant>, compare: bool, latched: bool, query: String, hear: Option<Hear>,
-    levels: [f32; BED], out: [f32; 2], spec: Vec<f32>, retry: Option<Instant>, was_running: bool, demo: u32, last_fg: String, shot: Option<(String, u32)>, started: bool, active: Option<(String, String)>, tray: Option<tray_icon::TrayIcon>, tray_rx: mpsc::Receiver<u8>, quit: bool, auto: bool, hidden: bool, mark: TextureHandle, tried: Instant, ticks: u32,
+    levels: [f32; BED], out: [f32; 2], spec: Vec<f32>, retry: Option<Instant>, was_running: bool, demo: u32, last_fg: String, shot: Option<(String, u32)>, started: bool, active: Option<(String, String)>, tray: Option<tray_icon::TrayIcon>, tray_rx: mpsc::Receiver<u8>, quit: bool, auto: bool, hidden: bool, mark: TextureHandle, tried: Instant, ticks: u32, moves: Vec<Instant>,
 }
 fn fade(c: Color32, a: f32) -> Color32 { c.gamma_multiply(a.clamp(0.0, 1.0)) }
 impl App {
@@ -25,7 +25,7 @@ impl App {
             s.spacing.item_spacing = vec2(8.0, 9.0); s.spacing.button_padding = vec2(12.0, 6.0); s.spacing.slider_width = 150.0; s.spacing.interact_size.y = 26.0;
             s.text_styles.insert(TextStyle::Body, FontId::proportional(14.5)); s.text_styles.insert(TextStyle::Button, FontId::proportional(14.5)); s.text_styles.insert(TextStyle::Small, FontId::proportional(12.5)); s.text_styles.insert(TextStyle::Heading, FontId::proportional(19.0)); });
         let mut st = Settings::load(); if let Some(m) = std::env::var("ORBIT_SHOT_MODE").ok().and_then(|m| m.parse::<usize>().ok()) { st.mode = Mode::ALL[m.min(7)] }
-        App { s: st, sh, tx, hrtf: Arc::new(Hrtf::load()), db: headphones::all(), tab: [Tab::Sound, Tab::Eq, Tab::Fit, Tab::Devices][tab.min(3)], tried: Instant::now(), ticks: 0, key: [0; 8], render_rx: None, dirty: None, compare: false, latched: false, query: String::new(), hear: None, levels: [0.0; BED], out: [0.0; 2], spec: vec![0.0; 48], retry: None, was_running: false, demo: 0, last_fg: String::new(), shot: shot.map(|p| (p, 0)), started: false, active: None, tray, tray_rx, quit: false, auto: crate::win::autostart(), hidden, mark: cc.egui_ctx.load_texture("mark", ColorImage::from_rgba_unmultiplied([360, 360], MARK), TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear))) }
+        App { s: st, sh, tx, hrtf: Arc::new(Hrtf::load()), db: headphones::all(), tab: [Tab::Sound, Tab::Eq, Tab::Fit, Tab::Devices][tab.min(3)], tried: Instant::now(), ticks: 0, moves: vec![], key: [0; 8], render_rx: None, dirty: None, compare: false, latched: false, query: String::new(), hear: None, levels: [0.0; BED], out: [0.0; 2], spec: vec![0.0; 48], retry: None, was_running: false, demo: 0, last_fg: String::new(), shot: shot.map(|p| (p, 0)), started: false, active: None, tray, tray_rx, quit: false, auto: crate::win::autostart(), hidden, mark: cc.egui_ctx.load_texture("mark", ColorImage::from_rgba_unmultiplied([360, 360], MARK), TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear))) }
     }
     fn tray(ctx: &Context, tx: mpsc::Sender<u8>) -> Option<tray_icon::TrayIcon> {
         use tray_icon::{menu::*, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}; let m = Menu::new(); let i = [MenuItem::with_id("open", "Open Orbit", true, None), MenuItem::with_id("toggle", "Turn on or off", true, None), MenuItem::with_id("quit", "Quit", true, None)]; for x in &i { m.append(x).ok()?; }
@@ -62,6 +62,14 @@ impl App {
         if self.retry.is_some_and(|t| Instant::now() > t) { self.start(true) }
         // a start that failed, for example while Bluetooth is still connecting, is tried again
         if self.started && self.s.on && !running && self.retry.is_none() && self.tried.elapsed() > Duration::from_secs(8) { self.start(true) }
+        // Windows now plays somewhere else: play there too, through Orbit
+        let picked = self.sh.picked.lock().unwrap().take();
+        if let Some(id) = picked.filter(|_| self.s.on && running) {
+            self.moves.retain(|t| t.elapsed() < Duration::from_secs(12)); self.moves.push(Instant::now());
+            if self.moves.len() > 4 { self.moves.clear(); self.set_on(false); *self.sh.error.lock().unwrap() = "Another program keeps changing the Windows output, so Orbit turned itself off.".into() }
+            else { self.s.out = None; if self.out_dev().is_none_or(|o| o.id != id) { self.s.out = Some(id) } self.dirty = Some(Instant::now()); self.start(true) }
+            return
+        }
         // headphones came or went: move to the best output that is there now
         if self.s.on && running { if let (Some(a), Some(o), Some(i)) = (self.active.clone(), self.out_dev(), self.src_dev()) { if !a.1.is_empty() && (a.0 != o.id || a.1 != i.id) { self.start(true) } } }
         if !self.started && !self.devices().is_empty() { self.started = true; if self.s.on { self.start(true) } }

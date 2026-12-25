@@ -8,6 +8,7 @@ mod shared;
     use std::sync::{mpsc, Arc}; let a: Vec<String> = std::env::args().collect(); let arg = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1).cloned());
     if let Some(p) = arg("--guard").and_then(|p| p.parse().ok()) { return win::guard(p) }
     if a.iter().any(|x| x == "--restore") { return win::restore() }
+    if let Some(id) = arg("--set-default") { let _ = wasapi::initialize_mta(); let _ = win::set_default(&id); return } // for tests: does what the Windows output picker does
     if let Some(p) = arg("--probe") { return probe::run(&p, arg("--out"), arg("--src"), arg("--watch").and_then(|w| w.parse().ok())) }
     if arg("--shot").is_none() && !win::single() { return }
     let tray = a.iter().any(|x| x == "--tray"); let shot = arg("--shot"); let tab = arg("--tab").and_then(|t| t.parse().ok()).unwrap_or(0);

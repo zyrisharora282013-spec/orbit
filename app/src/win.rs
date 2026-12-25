@@ -8,7 +8,7 @@ type R<T> = Result<T, String>;
 fn e<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String { move |x| format!("{what}: {x}") }
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain([0]).collect() }
 /// The same call the Windows sound settings make when you pick a default device.
-fn set_default(id: &str) -> R<()> {
+pub fn set_default(id: &str) -> R<()> {
     if std::env::var_os("ORBIT_KEEP_DEFAULT").is_some() { return Ok(()) } // for tests
     const CLS: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9); const IID: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
     unsafe {
@@ -92,7 +92,10 @@ pub fn manager(rx: mpsc::Receiver<Cmd>, sh: Arc<Shared>) {
             // a real source has to stay silent, so the mute key is read as a request and the mute is put back; turning the volume also unmutes
             let mute = if *virt { m } else { if !m { r.user_mute = !turned && !r.user_mute; let _ = v.SetMute(true, std::ptr::null()); } r.user_mute };
             sh.volume.store(if mute { 0f32 } else { 1.0 }.to_bits(), Relaxed) } } }
-        if last.elapsed() > Duration::from_millis(1000) { last = Instant::now(); if let Ok(v) = list() { *sh.devices.lock().unwrap() = v } if let Some(r) = &run { sh.spatial_on.store(spatial(&r.out), Relaxed) } if let Some(f) = foreground() { *sh.foreground.lock().unwrap() = f } }
+        if last.elapsed() > Duration::from_millis(1000) { last = Instant::now(); if let Ok(v) = list() {
+            // someone chose another output in Windows, or headphones took over when they connected: follow that choice
+            if let Some((src, _, _)) = run.as_ref().and_then(|r| r.src.as_ref()) { if let Some(d) = v.iter().find(|d| d.default && !d.virt && d.id != *src) { if std::env::var_os("ORBIT_KEEP_DEFAULT").is_none() { *sh.picked.lock().unwrap() = Some(d.id.clone()) } } }
+            *sh.devices.lock().unwrap() = v } if let Some(r) = &run { sh.spatial_on.store(spatial(&r.out), Relaxed) } if let Some(f) = foreground() { *sh.foreground.lock().unwrap() = f } }
     }
 }
 fn start(out: String, src: Option<String>, engine: Box<Engine>, sh: Arc<Shared>) -> R<Running> {
@@ -102,7 +105,8 @@ fn start(out: String, src: Option<String>, engine: Box<Engine>, sh: Arc<Shared>)
         let def = DeviceEnumerator::new().and_then(|x| x.get_default_device(Direction::Render)).and_then(|x| x.get_id()).unwrap_or(out.clone()); let def = if def == *id { out.clone() } else { def };
         let r = unsafe { Restore { default: def, source: id.clone(), mute: v.GetMute().map(|b| b.as_bool()).unwrap_or(false), vol: v.GetMasterVolumeLevelScalar().unwrap_or(1.0) } };
         std::fs::write(restore_path(), serde_json::to_string(&r).unwrap()).map_err(e("could not save the restore point"))?;
-        if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).args(["--guard", &std::process::id().to_string()]).spawn(); }
+        // one guard for the life of this process, however often the output changes
+        static GUARD: std::sync::Once = std::sync::Once::new(); GUARD.call_once(|| if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).args(["--guard", &std::process::id().to_string()]).spawn(); });
         unsafe { v.SetMute(!virt, std::ptr::null()).map_err(e("mute"))?; let _ = v.SetMasterVolumeLevelScalar(level, std::ptr::null()); } sh.undo.store(undo(&v).to_bits(), Relaxed); set_default(id)?; s = Some((id.clone(), v, virt)) }
     sh.volume.store(1f32.to_bits(), Relaxed); let stop = Arc::new(std::sync::atomic::AtomicBool::new(false)); let (tx, rx) = mpsc::channel(); let st = stop.clone();
     let th = std::thread::Builder::new().name("orbit-audio".into()).spawn(move || { let _ = initialize_mta(); audio(out, src, engine, sh, st, rx) }).map_err(e("thread"))?;

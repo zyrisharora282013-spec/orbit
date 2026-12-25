@@ -2,7 +2,8 @@ name: Build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+  release:
+    types: [published]
 permissions:
   contents: write
 jobs:
@@ -19,7 +20,7 @@ jobs:
           path: |
             Orbit.exe
             THIRD-PARTY.txt
-      - if: startsWith(github.ref, 'refs/tags/')
-        run: gh release create $env:GITHUB_REF_NAME Orbit.exe THIRD-PARTY.txt --title "Orbit $env:GITHUB_REF_NAME" --generate-notes
+      - if: github.event_name == 'release'
+        run: gh release upload $env:GITHUB_REF_NAME Orbit.exe THIRD-PARTY.txt --clobber
         env:
           GH_TOKEN: ${{ github.token }}
